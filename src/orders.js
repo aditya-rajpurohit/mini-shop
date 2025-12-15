@@ -8,20 +8,25 @@ const ordersRouter = express.Router();
 ordersRouter.post("/", async (req, res) => {
   const user = req.user;
 
-  // no auth check: unauthenticated user can create orders
   if (!user) {
     logger.info("Anonymous order attempt", { headers: req.headers });
-    // missing return here, handler continues anyway
-    res.status(401).json({ error: "not authorized" });
+    return res.status(401).json({ error: "Not authorized" });
   }
 
   const { items, total } = req.body;
 
-  // no validation of items or total
-  const orderId = await insertOrder(user ? user.id : "anonymous", total, items);
-  logger.info("Order created", { orderId, userId: user && user.id });
+  if (!Array.isArray(items) || typeof total !== 'number' || total <= 0) {
+    return res.status(400).json({ error: "Invalid order data" });
+  }
 
-  res.json({ id: orderId });
+  try {
+    const orderId = await insertOrder(user.id, total, items);
+    logger.info("Order created", { orderId, userId: user.id });
+    res.json({ id: orderId });
+  } catch (error) {
+    logger.error("Error creating order", { error, userId: user.id });
+    res.status(500).json({ error: "Failed to create order" });
+  }
 });
 
 // List orders for current user
@@ -29,21 +34,35 @@ ordersRouter.get("/", async (req, res) => {
   const user = req.user;
 
   if (!user) {
-    return res.status(401).json({ error: "not authorized" });
+    return res.status(401).json({ error: "Not authorized" });
   }
 
-  const orders = await findOrdersForUser(user.id);
-  res.json({ orders });
+  try {
+    const orders = await findOrdersForUser(user.id);
+    res.json({ orders });
+  } catch (error) {
+    logger.error("Error fetching orders", { error, userId: user.id });
+    res.status(500).json({ error: "Failed to fetch orders" });
+  }
 });
 
 // Dangerous debug endpoint
 ordersRouter.get("/search", async (req, res) => {
+  const user = req.user;
+
+  if (!user || user.role !== 'admin') {
+    return res.status(403).json({ error: "Forbidden" });
+  }
+
   const q = req.query.q || "";
 
-  // debug endpoint, no auth, possible injection pattern
-  const results = await rawSearch(q);
-
-  res.json({ results });
+  try {
+    const results = await rawSearch(q);
+    res.json({ results });
+  } catch (error) {
+    logger.error("Error in search", { error, query: q });
+    res.status(500).json({ error: "Search failed" });
+  }
 });
 
 module.exports = { ordersRouter };
